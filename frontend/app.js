@@ -255,6 +255,8 @@ $(function () {
         const selected = $("#viewTable").val();
         const endpoint = tableEndpoints[selected];
 
+        $("#clearSelectedTable").prop("disabled", !endpoint);
+
         const $head = $("#inspectHeadRow");
         const $body = $("#inspectBody");
 
@@ -281,6 +283,39 @@ $(function () {
                         .text(error.message)
                 )
             );
+        }
+    });
+
+    $("#clearSelectedTable").on("click", async () => {
+        const selected = $("#viewTable").val();
+        const tableName = tableEndpoints[selected];
+
+        if(!tableName) return;
+
+        const confirmed = window.confirm(
+            `WARNING: This will delete all rows from "${tableName}" (the table structure will remain). \n\nContinue?`
+        );
+
+        if(!confirmed){
+            $outputLog.text(`Delete cancelled for table "${tableName}".`);
+            return;
+        }
+
+        $outputLog.text(`Deleting all rows from "${tableName}".`);
+
+        try {
+            const result = await sendRequest(
+                "db/clear-table",
+                "POST",
+                {table: tableName, confirm: true}
+            );
+
+            $outputLog.text(JSON.stringify(result, null, 2));
+
+            const refreshed = await sendRequest(`tables/${tableName}`);
+            renderTable($("#inspectHeadRow"), $("#inspectBody"), refreshed.data);
+        } catch (error) {
+            $outputLog.text(`Delete rows error: ${error.message}`);
         }
     });
 

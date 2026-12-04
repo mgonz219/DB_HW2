@@ -289,3 +289,33 @@ th {
     font-size: 12px;
     line-height: 1.5;
 }
+
+.headerTop {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 10px;
+}
+
+.headerTop h2 {
+    margin: 0;
+}
+
+.headerLinks {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 14px;
+}
+
+.headerLinks a {
+    color: #1468b3;
+    font-weight: 600;
+    text-decoration: none;
+}
+
+.headerLinks a:hover {
+    text-decoration: underline;
+}

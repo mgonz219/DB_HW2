@@ -11,7 +11,14 @@
 </head>
 <body>
     <header>
-        <h2>Supermarket Functionality</h2>
+        <div class = "headerTop">
+            <h2>Supermarket Functionality</h2>
+            <div class = "headerLinks">
+                <a href = "https://github.com/mgonz219/DB_HW2/blob/main/README.md" target = "_blank" rel = "noopener noreferrer">Project README</a>
+                <span>|</span>
+                <a href = "https://streamable.com/mfg4xu" target = "_blank" rel = "noopener noreferrer">Demo Video</a>
+            </div>
+        </div>
         <nav class="navTab">
             <button type="button" class="tabBtn active" data-tab="tabHome">Home / Database</button>
             <button type="button" class="tabBtn" data-tab="tabSim">OLTP Simulation</button>
@@ -53,6 +60,8 @@
                         <option value="customer">Customer</option>
                         <option value="bankAccount">Bank Account</option>
                     </select>
+
+                    <button type = "button" id = "clearSelectedTable" disabled>Delete All Rows</button>
                 </fieldset>
             </div>
 
@@ -118,7 +127,7 @@
                 </fieldset>
 				<fieldset>
 				<legend>Checkout SQL Queries</legend>
-
+         
 				<button type="button" id="btnShowCheckoutSQL">
 					Show Checkout SQL
 				</button>

@@ -1,4 +1,3 @@
-
 const BASE = "http://localhost:3000/api";
 
 // ==========================================
@@ -164,31 +163,31 @@ $(function () {
     // ======================================
 
 
-	$("#initTables").on("click", async () => {
-		const confirmed = window.confirm(
-			"WARNING: This will delete and recreate all tables in BOTH databases.\n\nContinue?"
-		);
+        $("#initTables").on("click", async () => {
+                const confirmed = window.confirm(
+                        "WARNING: This will delete and recreate all tables in BOTH databases.\n\nContinue?"
+                );
 
-		if (!confirmed) {
-			$outputLog.text("Initialization canceled.");
-			return;
-		}
+                if (!confirmed) {
+                        $outputLog.text("Initialization canceled.");
+                        return;
+                }
 
-		$outputLog.text("Initializing tables...");
+                $outputLog.text("Initializing tables...");
 
-		try {
-			const result = await sendRequest(
-				"db/init",
-				"POST"
-			);
+                try {
+                        const result = await sendRequest(
+                                "db/init",
+                                "POST"
+                        );
 
-			$outputLog.text(JSON.stringify(result, null, 2));
-		} catch (error) {
-			$outputLog.text(
-				`Initialization error: ${error.message}`
-			);
-		}
-	});
+                        $outputLog.text(JSON.stringify(result, null, 2));
+                } catch (error) {
+                        $outputLog.text(
+                                `Initialization error: ${error.message}`
+                        );
+                }
+        });
 
 
     $("#randomInit").on("click", async () => {
@@ -479,6 +478,8 @@ $("#btnRunOneSim").on("click", async () => {
                     )
             );
 
+            $card.data("purchaseId", receipt.purchase_id);
+
         } catch (error) {
             $card.removeClass("pending").empty();
 
@@ -633,6 +634,8 @@ $("#btnRunOneSim").on("click", async () => {
                         `Time: ${receipt.execution_time_ms ?? "N/A"} ms`
                     )
             );
+
+            $card.data("purchaseId", receipt.purchase_id);
         } catch (error) {
             $card
                 .removeClass("pending")
@@ -648,38 +651,125 @@ $("#btnRunOneSim").on("click", async () => {
             );
         }
     });
-	 // ======================================
+    // ======================================
     // CHECKOUT SQL DISPLAY
     // ======================================
 
-    $("#btnShowCheckoutSQL").on("click", async () => {
-        const $display = $("#checkoutSQLDisplay");
+    function formatSQLValue(value) {
+        if (value === null) {
+            return "NULL";
+        }
+
+        if (Array.isArray(value)) {
+            return `ARRAY[${value.map(formatSQLValue).join(", ")}]`;
+        }
+
+        if (typeof value === "number") {
+            return String(value);
+        }
+
+        if (typeof value === "boolean") {
+            return value ? "TRUE" : "FALSE";
+        }
+
+        return "'" + String(value).replace(/'/g, "''") + "'";
+    }
+
+    function substituteSQLParameters(sql, parameters) {
+        return sql.replace(/\$(\d+)/g, (match, number) => {
+            const index = Number(number) - 1;
+
+            if (index >= parameters.length) {
+                return match;
+            }
+
+            return formatSQLValue(parameters[index]);
+        });
+    }
+
+    async function showCheckoutSQL(purchaseId = null, target = null) {
+        const $display = target || $("#checkoutSQLDisplay");
 
         $display.text("Loading checkout SQL...");
 
         try {
-            const result = await sendRequest("sql/checkout");
+            const endpoint = purchaseId === null
+                ? "sql/checkout"
+                : `sql/checkout/${encodeURIComponent(purchaseId)}`;
+            const result = await sendRequest(endpoint);
 
             if (!Array.isArray(result.queries)) {
                 throw new Error("Invalid SQL response");
             }
 
+            if (result.queries.length === 0) {
+                $display.text(
+                    "No SQL queries recorded yet. Run a checkout first."
+                );
+                return;
+            }
+
             const formatted = result.queries.map((query, index) => {
+
+                const actualSQL = substituteSQLParameters(
+                    query.sql,
+                    query.parameters || []
+                );
+
                 return (
                     `QUERY ${index + 1}\n` +
                     `Database: ${query.database}\n` +
-                    `Operation: ${query.operation}\n\n` +
-                    `${query.sql}\n` +
+                    `Operation: ${query.operation}\n` +
+                    `Status: ${query.status}\n` +
+                    `Row count: ${query.rowCount ?? "N/A"}\n\n` +
+                    `${actualSQL.trim()};\n` +
+                    (query.error ? `Error: ${query.error}\n` : "") +
                     "----------------------------------------"
                 );
+
             }).join("\n\n");
 
-            $display.text(formatted);
+            const heading = purchaseId !== null
+                ? `TRANSACTION #${purchaseId}\n\n`
+                : "LATEST CHECKOUT TRACE\n\n";
+            $display.text(heading + formatted);
 
         } catch (error) {
             $display.text(
                 `Unable to retrieve SQL queries: ${error.message}`
             );
+        }
+    }
+
+    $("#btnShowCheckoutSQL").on("click", async () => {
+        const $display = $("#checkoutSQLDisplay");
+        const $button = $("#btnShowCheckoutSQL");
+        const purchaseIds = $simFeed.find(".simCard.committed")
+            .map(function () {
+                return $(this).data("purchaseId");
+            }).get();
+
+        if (purchaseIds.length === 0) {
+            $display.text("No committed receipts in the simulation feed.");
+            return;
+        }
+
+        $button.prop("disabled", true);
+        $display.text("Loading checkout SQL...");
+
+        try {
+            const sections = [];
+            for (const purchaseId of purchaseIds) {
+                const $temporary = $("<pre>");
+                await showCheckoutSQL(purchaseId, $temporary);
+                const content = $temporary.text();
+                const heading = `TRANSACTION #${purchaseId}`;
+                sections.push(content.startsWith(heading + "\n")
+                    ? content : heading + "\n\n" + content);
+            }
+            $display.text(sections.join("\n\n" + "=".repeat(60) + "\n\n"));
+        } finally {
+            $button.prop("disabled", false);
         }
     });
 
@@ -763,22 +853,22 @@ $("#btnRunOneSim").on("click", async () => {
 
         try {
             const start = $("#historyStart").val();
-			const end = $("#historyEnd").val();
+                        const end = $("#historyEnd").val();
 
-			if (start && end && start > end) {
-				throw new Error("Start date must be before end date.");
-			}
+                        if (start && end && start > end) {
+                                throw new Error("Start date must be before end date.");
+                        }
 
-			const params = new URLSearchParams();
+                        const params = new URLSearchParams();
 
-			if (start) params.set("start", start);
-			if (end) params.set("end", end);
+                        if (start) params.set("start", start);
+                        if (end) params.set("end", end);
 
-			const query = params.toString();
+                        const query = params.toString();
 
-			const result = await sendRequest(
-				`transactions/history${query ? `?${query}` : ""}`
-			);
+                        const result = await sendRequest(
+                                `transactions/history${query ? `?${query}` : ""}`
+                        );
 
             $body.empty();
 
@@ -833,10 +923,10 @@ $("#btnRunOneSim").on("click", async () => {
         "click",
         loadTransactionHistory
     );
-	$("#btnClearHistoryFilters").on("click", () => {
-		$("#historyStart").val("");
-		$("#historyEnd").val("");
-		loadTransactionHistory();
-	});
+        $("#btnClearHistoryFilters").on("click", () => {
+                $("#historyStart").val("");
+                $("#historyEnd").val("");
+                loadTransactionHistory();
+        });
 
 });

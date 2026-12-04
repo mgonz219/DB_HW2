@@ -68,6 +68,7 @@ if (process.env.DB_MAINTENANCE_MODE === "true") {
         // Allow database administration and diagnostics.
         if (
             req.path.startsWith("/db/") ||
+            req.path.startsWith("/tables") ||
             req.path === "/health" ||
             req.path === "/db-test"
         ) {

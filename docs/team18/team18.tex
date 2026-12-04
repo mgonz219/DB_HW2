@@ -11,6 +11,7 @@
 \usepackage[table]{xcolor}
 \usepackage{hyperref}
 \usepackage{graphicx}
+\usepackage{float}
 
 \definecolor{primaryblue}{HTML}{1468B3}
 \definecolor{slateborder}{HTML}{CBD5E1}
@@ -51,6 +52,120 @@
 This report documents the design, relational schema, distributed transaction processing architecture, and analytical querying capabilities of the Supermarket web application. The system coordinates atomic point of sale checkout operations across two physically separate databases (\texttt{supermarket\_db} and \texttt{bank\_db}) via a custom Two-Phase Commit (2PC) coordinator.
 \end{abstract}
 
+\section*{Resubmission Addendum}
+This addendum summarizes the updates and additions implemented for the resubmission attempt in accordance with the feedback given in teams.
+
+\subsection{Receipt Analysis}
+We collected and analyzed five physical receipts from distinct retail supermarket chains: \textbf{H-E-B} (Houston, TX), \textbf{Kroger} (Dallas, TX), \textbf{Walmart Supercenter} (Los Angeles, CA), \textbf{Publix} (Miami, FL), and \textbf{Whole Foods Market} (New York, NY).
+
+\subsubsection*{1. Comparative Breakdown of Collected Receipts}
+
+Across all five receipts, three structural sections consistently appeared: (1) a \textbf{store \& transaction header}, (2) an \textbf{itemized line-item body}, and (3) a \textbf{tax, total, and tender summary}:
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{|p{0.16\textwidth}|p{0.20\textwidth}|p{0.24\textwidth}|p{0.18\textwidth}|p{0.14\textwidth}|}
+\hline
+\textbf{Supermarket} & \textbf{Store Location \& State Tax} & \textbf{Notable Receipt Items} & \textbf{Quantity \& Pricing Style} & \textbf{Tender / Payment} \\
+\hline
+\textbf{H-E-B} \newline (Houston, TX) & 3111 Woodridge Dr, TX \newline (8.25\% on taxable; 0\% grocery) & Bananas, Whole Milk, Paper Towels & By weight (lb @ \$/lb) \& discrete units & Debit Card \newline (Acct ending 4821) \\
+\hline
+\textbf{Kroger} \newline (Dallas, TX) & 9140 Forest Ln, TX \newline (8.25\% on taxable; 0\% grocery) & Chicken Breast, Large Eggs, Dish Soap & Packaged unit weight \& discrete count & Credit Card \newline (Acct ending 9104) \\
+\hline
+\textbf{Walmart} \newline (Los Angeles, CA) & 16555 Von Karman Ave, CA \newline (7.25\% state base tax) & Gala Apples, Frozen Pizza, Trash Bags & By weight (lb) \& multi-quantity scan & Cash \newline (Change tendered) \\
+\hline
+\textbf{Publix} \newline (Miami, FL) & 8455 NW 53rd Terrace, FL \newline (6.00\% on taxable; 0\% grocery) & Ground Beef, Vanilla Ice Cream, Foil & Packaged meat \& discrete units & Debit Card \newline (Acct ending 3319) \\
+\hline
+\textbf{Whole Foods} \newline (New York, NY) & 774 Grand St, NY \newline (4.00\% state base tax) & Organic Apples, 2\% Milk, Hand Soap & By weight (lb) \& discrete count & Credit Card \newline (Acct ending 7750) \\
+\hline
+\end{tabular}
+\caption{Summary of data elements extracted from five distinct supermarket receipts.}
+\end{table}
+
+\subsubsection*{2. How Receipt Data Is Captured in the ER Model and SQL Tables}
+
+Every data field observed on the five receipts maps directly to an entity, attribute, and constraint in our ER model and PostgreSQL schema (\texttt{schema.sql} and \texttt{bank\_schema.sql}):
+
+\begin{itemize}
+    \item \textbf{Store Header \& Jurisdiction ($\rightarrow$ \texttt{store} and \texttt{state\_tax}):} Every receipt prints the branch name, street address, city, state, and ZIP code at the top. These map to \texttt{store(store\_id, name, address, city, state, zip)}, while the state specific sales tax percentage printed in the receipt footer maps to \texttt{state\_tax(state, tax\_rate)}, linked via a foreign key on \texttt{store.state}.
+    
+    \item \textbf{Product Catalog, Taxability \& Weighted Produce ($\rightarrow$ \texttt{product}):} Receipts identify each item by a UPC/SKU barcode, short product name, unit price, tax flag (\texttt{T} vs.\ \texttt{F}/\texttt{N}), and whether the item was weighed on a produce scale (e.g., \textit{1.50 lb @ \$0.69/lb}) or scanned as a discrete packaged unit (e.g., prepackaged chicken breast or milk). These map directly to \texttt{product(sku, name, price, taxable, by\_weight)}, where \texttt{by\_weight} enforces decimal quantities for produce and integer quantities for discrete items.
+    
+    \item \textbf{Store Placement \& Stock Deduction ($\rightarrow$ \texttt{aisle} and \texttt{inventory}):} While receipts list purchased items, store operations require tracking which aisle stocks each SKU and decrementing available shelf stock upon checkout. This is captured by the weak entity \texttt{aisle(store\_id, aisle\_number, category)} and the associative table \texttt{inventory(store\_id, sku, aisle\_number, quantity)}.
+    
+    \item \textbf{Receipt Header \& Line Items ($\rightarrow$ \texttt{purchase} and \texttt{purchase\_item}):} The receipt's transaction number, timestamp, loyalty customer ID (optional for guest checkouts), payment method (\texttt{CARD} or \texttt{CASH}), and grand total are stored in \texttt{purchase(purchase\_id, store\_id, customer\_id, purchase\_date, total, payment\_method, account\_id)}. Each individual line printed on the receipt, ordered sequentially by line number, is captured by the weak entity \texttt{purchase\_item(purchase\_id, line\_number, sku, quantity, unit\_price, tax\_amount)}, preserving the historical unit price and computed cents exact line tax.
+    
+    \item \textbf{Card Payment Settlement ($\rightarrow$ \texttt{bank\_db.bank\_account}):} For receipts paid by debit or credit card, the customer's bank account reference and payment authorization are processed in the separate banking database (\texttt{bank\_account(account\_id, customer\_id, account\_type, balance)}), where the customer account is debited and the supermarket's \texttt{COMPANY} receiving account is credited atomically via Two Phase Commit (2PC).
+\end{itemize}
+
+\subsection{3NF/BCNF Normalization Analysis}
+$R$ is in 3NF if, for every nontrivial functional dependency $X \rightarrow A$ holding in $R$, either (a) $X$ is a superkey of $R$, or (b) $A$ is a prime attribute (part of a candidate key). $R$ satisfies BCNF if, for every nontrivial functional dependency $X \rightarrow A$, $X$ is a superkey of $R$.
+
+\subsubsection*{1. Supermarket Database (\texttt{supermarket\_db}) Relations}
+
+\begin{itemize}
+    \item \textbf{\texttt{state\_tax(\underline{state}, tax\_rate)}:} Primary key is $\{\texttt{state}\}$. The only nontrivial functional dependency is $\texttt{state} \rightarrow \texttt{tax\_rate}$. Since the determinant is a superkey, this relation is in \textbf{BCNF}.
+    
+    \item \textbf{\texttt{store(\underline{store\_id}, name, address, city, state, zip)}:} Primary key is $\{\texttt{store\_id}\}$. Every non-prime attribute is functionally determined solely by $\texttt{store\_id}$ (assuming distinct branches may share a city or ZIP code, so $\texttt{zip} \not\rightarrow \texttt{city}, \texttt{state}$ in general multi state postal zones). Because $\{\texttt{store\_id}\}$ is the sole determinant of all nontrivial FDs, \texttt{store} is in \textbf{BCNF}.
+    
+    \item \textbf{\texttt{aisle(\underline{store\_id}, \underline{aisle\_number}, category)}:} Composite primary key is $\{\texttt{store\_id}, \texttt{aisle\_number}\}$. The only nontrivial FD is $\{\texttt{store\_id}, \texttt{aisle\_number}\} \rightarrow \texttt{category}$. There are no partial dependencies on $\texttt{store\_id}$ or $\texttt{aisle\_number}$ alone, and the determinant is a superkey, thus \texttt{aisle} is in \textbf{BCNF}.
+    
+    \item \textbf{\texttt{product(\underline{sku}, name, price, taxable, by\_weight)}:} Primary key is $\{\texttt{sku}\}$. All attributes are atomic, and $\texttt{sku}$ uniquely determines $\texttt{name}$, $\texttt{price}$, $\texttt{taxable}$, and $\texttt{by\_weight}$. With no transitive or partial dependencies, \texttt{product} is in \textbf{BCNF}.
+    
+    \item \textbf{\texttt{inventory(\underline{store\_id}, \underline{sku}, aisle\_number, quantity)}:} Composite primary key is $\{\texttt{store\_id}, \texttt{sku}\}$. Both the physical aisle placement ($\texttt{aisle\_number}$) and stock level ($\texttt{quantity}$) of a product are determined jointly by the store and SKU ($\{\texttt{store\_id}, \texttt{sku}\} \rightarrow \texttt{aisle\_number}, \texttt{quantity}$). Because neither $\texttt{store\_id}$ nor $\texttt{sku}$ alone determines these attributes, 2NF holds and the relation is in \textbf{BCNF}.
+    
+    \item \textbf{\texttt{customer(\underline{customer\_id}, first\_name, last\_name, email, phone)}:} Primary key is $\{\texttt{customer\_id}\}$. Every attribute is atomic and functionally dependent solely on $\texttt{customer\_id}$, satisfying \textbf{BCNF}.
+    
+    \item \textbf{\texttt{purchase(\underline{purchase\_id}, store\_id, customer\_id, purchase\_date, total, payment\_method, account\_id)}:} Primary key is $\{\texttt{purchase\_id}\}$, which uniquely determines all header attributes. From a strict relational dependency standpoint, $\{\texttt{purchase\_id}\}$ is the only determinant among attributes internal to \texttt{purchase}, satisfying \textbf{BCNF} structurally while intentionally using a derived summary attribute ($\texttt{total}$, justified below).
+    
+    \item \textbf{\texttt{purchase\_item(\underline{purchase\_id}, \underline{line\_number}, sku, quantity, unit\_price, tax\_amount)}:} Composite primary key is $\{\texttt{purchase\_id}, \texttt{line\_number}\}$. Each receipt line within a purchase uniquely determines the purchased $\texttt{sku}$, $\texttt{quantity}$, historical $\texttt{unit\_price}$, and computed $\texttt{tax\_amount}$. Because $\texttt{unit\_price}$ captures the historical price at the moment of checkout rather than the mutable catalog price in \texttt{product}, $\texttt{sku} \not\rightarrow \texttt{unit\_price}$ across time, preserving \textbf{BCNF} without partial key anomalies.
+    
+    \item \textbf{\texttt{distributed\_transactions(\underline{transaction\_id}, store\_gid, bank\_gid, decision, \\ completed, created\_at, completed\_at)}:} Candidate keys are $\{\texttt{transaction\_id}\}$, $\{\texttt{store\_gid}\}$, and $\{\texttt{bank\_gid}\}$ (each constrained as \texttt{UNIQUE}). Every nontrivial FD has one of these three superkeys on its left side, satisfying \textbf{BCNF}.
+    
+    \item \textbf{\texttt{distributed\_participant\_commits(\underline{transaction\_id}, committed\_at)}:} Primary key is \\ $\{\texttt{transaction\_id}\}$, and $\texttt{transaction\_id} \rightarrow \texttt{committed\_at}$ is the sole FD, satisfying \textbf{BCNF}.
+\end{itemize}
+
+\subsubsection*{2. Bank Database (\texttt{bank\_db}) Relations}
+
+\begin{itemize}
+    \item \textbf{\texttt{bank\_account(\underline{account\_id}, customer\_id, account\_type, balance)}:} Primary key is $\{\texttt{account\_id}\}$. All attributes are atomic, and $\texttt{account\_id} \rightarrow \{\texttt{customer\_id}, \texttt{account\_type}, \texttt{balance}\}$ is the sole nontrivial FD (note that a customer may hold multiple accounts, so $\texttt{customer\_id}$ is not a determinant). Thus, \texttt{bank\_account} is in \textbf{BCNF}.
+    
+    \item \textbf{\texttt{distributed\_participant\_commits(\underline{transaction\_id}, committed\_at)}:} Identical structure to the participant commit log in \texttt{supermarket\_db}, satisfying \textbf{BCNF}.
+\end{itemize}
+
+\subsubsection*{3. Justification of Intentional Redundancy}
+
+Three controlled redundancies are intentionally retained in the tables to ensure historical accuracy and avoid expensive aggregations during OLTP receipt lookups:
+\begin{enumerate}
+    \item \textbf{Historical Price Snapshot (\texttt{purchase\_item.unit\_price}):} Although \texttt{product.price} stores the current catalog price, storing \texttt{unit\_price} in \texttt{purchase\_item} prevents future catalog price updates from corrupting past customer receipts and revenue reports.
+    \item \textbf{Materialized Line Tax (\texttt{purchase\_item.tax\_amount}):} While tax can be derived by joining \texttt{purchase\_item}, \texttt{product}, \texttt{purchase}, \texttt{store}, and \texttt{state\_tax}, storing the exact cents rounded tax per line item preserves historical state tax rates at the time of sale.
+    \item \textbf{Materialized Receipt Total (\texttt{purchase.total}):} Storing the precomputed transaction total ($\sum (\texttt{quantity} \times \texttt{unit\_price} + \texttt{tax\_amount})$) allows the Transaction History view and Store Sales Summary report to read \texttt{purchase} directly without scanning all child rows in \texttt{purchase\_item} on every query.
+\end{enumerate}
+
+\subsection{Team Contributions}
+Mark Gonzalez $\to$ Backend \& API, Two Phase Commits, Checkout Engine \\
+Taqib Bhuiyan $\to$ Database, Analytical Reports, sql scripts, Testing, Video \\
+Ramiz Dadabhoy $\to$ Frontend/GUI, ER Diagrams, Reports
+
+\subsection{query.sql}
+Entered all queries used in Analytical Reports into query.sql
+
+\subsection{GUI Updates}
+Added links to README and video, as well as functionality to drop all rows from just a single table.\\
+Added clip to video showing SQL viewer.
+
+\subsection{ER Diagram}
+The following has been updated to be in proper UML notation:
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=\textwidth]{erd_uml.png}
+    \label{fig:erd_uml}
+\end{figure}
+
+
+\newpage
 \tableofcontents
 \newpage
 

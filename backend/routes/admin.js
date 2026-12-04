@@ -58,6 +58,18 @@ const CLEAR_BANK_DATA_SQL = `
     RESTART IDENTITY CASCADE;
 `;
 
+const ALLOWED_TABLES = {
+    state_tax: supermarketPool,
+    store: supermarketPool,
+    aisle: supermarketPool,
+    product: supermarketPool,
+    inventory: supermarketPool,
+    customer: supermarketPool,
+    purchase: supermarketPool,
+    purchase_item: supermarketPool,
+    bank_account: bankPool
+};
+
 async function readScript(filename) {
     return fs.readFile(
         path.join(DATABASE_DIR, filename),
@@ -246,6 +258,51 @@ router.post("/reset", async (req, res) => {
         res.status(500).json({
             success: false,
             message: "Database reset failed",
+            error: error.message
+        });
+    }
+});
+
+// POST /api/db/clear-table
+router.post("/clear-table", async(req, res) => {
+    const { table, confirm } = req.body || {};
+
+    if(confirm !== true){
+        return res.status(400).json({
+            success: false,
+            message: "Explicit confirmation required"
+        });
+    }
+
+    const targetPool = ALLOWED_TABLES[table];
+    if(!targetPool){
+        return res.status(400).json({
+            success: false,
+            message: "Invalid table name"
+        });
+    }
+
+    try {
+        await assertSafeToRebuild();
+
+        let deletedCount = 0;
+
+        await executeInTransaction(targetPool, async(client) => {
+            const result = await client.query(`DELETE FROM public.${table};`);
+            deletedCount = result.rowCount;
+        });
+
+        res.json({
+            success: true,
+            message: `Deleted ${deletedCount} row(s) from '${table}'.`,
+            deletedCount
+        });
+    } catch (error) {
+        console.error(`Clear table ${table} error:`, error);
+
+        res.status(500).json({
+            success: false,
+            message: `Failed to delete rows from ${table}`,
             error: error.message
         });
     }

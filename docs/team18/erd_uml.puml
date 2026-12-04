@@ -1,0 +1,123 @@
+@startuml
+title Supermarket & Banking System - Conceptual UML Class Diagram
+
+' Clean textbook UML styling
+skinparam classAttributeIconSize 0
+skinparam linetype ortho
+hide empty methods
+
+package "supermarket_db" {
+
+  class StateTax {
+    + state : CHAR(2) <<PK>>
+    --
+    tax_rate : NUMERIC(5,4)
+  }
+
+  class Store {
+    + store_id : INTEGER <<PK>>
+    --
+    name : VARCHAR(100)
+    address : VARCHAR(200)
+    city : VARCHAR(100)
+    zip : VARCHAR(10)
+  }
+
+  class Aisle {
+    + aisle_number : INTEGER <<partial key>>
+    --
+    category : VARCHAR(100)
+  }
+
+  class Product {
+    + sku : VARCHAR(20) <<PK>>
+    --
+    name : VARCHAR(100)
+    price : NUMERIC(10,2)
+    taxable : BOOLEAN
+    by_weight : BOOLEAN
+  }
+
+  class Inventory {
+    + store_id : INTEGER <<PK, FK>>
+    + sku : VARCHAR(30) <<PK, FK>>
+    --
+    quantity : NUMERIC(10,2)
+  }
+
+  class Customer {
+    + customer_id : INTEGER <<PK>>
+    --
+    first_name : VARCHAR(50)
+    last_name : VARCHAR(50)
+    email : VARCHAR(100)
+    phone : VARCHAR(20)
+  }
+
+  class Purchase {
+    + purchase_id : INTEGER <<PK>>
+    --
+    purchase_date : TIMESTAMP
+    total : DECIMAL(10,2)
+    payment_method : VARCHAR(10)
+  }
+
+  class PurchaseItem {
+    + line_number : INTEGER <<partial key>>
+    --
+    quantity : DECIMAL(10,2)
+    unit_price : DECIMAL(10,2)
+    tax_amount : DECIMAL(10,2)
+  }
+
+  class DistributedTransaction {
+    + transaction_id : UUID <<PK>>
+    --
+    store_gid : TEXT <<UNIQUE>>
+    bank_gid : TEXT <<UNIQUE>>
+    decision : VARCHAR(10)
+    completed : BOOLEAN
+    created_at : TIMESTAMPTZ
+    completed_at : TIMESTAMPTZ
+  }
+
+  class DistributedParticipantCommit {
+    + transaction_id : UUID <<PK>>
+    --
+    committed_at : TIMESTAMPTZ
+  }
+}
+
+package "bank_db (Separate Database)" {
+
+  class BankAccount {
+    + account_id : INTEGER <<PK>>
+    --
+    account_type : VARCHAR(20)
+    balance : NUMERIC(12,2)
+  }
+
+  class BankParticipantCommit {
+    + transaction_id : UUID <<PK>>
+    --
+    committed_at : TIMESTAMPTZ
+  }
+}
+
+' Relationships & Multiplicities (UML standard placement)
+StateTax "1..1" -- "0..*" Store : taxes >
+Store "1..1" *-- "1..*" Aisle : contains >
+Store "1..1" -- "0..*" Inventory : stocks >
+Product "1..1" -- "0..*" Inventory : stocked in >
+Aisle "1..1" -- "0..*" Inventory : locates >
+
+Store "1..1" -- "0..*" Purchase : processes >
+Customer "0..1" -- "0..*" Purchase : places >
+Purchase "1..1" *-- "1..*" PurchaseItem : includes >
+Product "1..1" -- "0..*" PurchaseItem : sold as >
+
+' Cross-Database Logical Associations (2PC)
+Customer "0..1" .. "0..*" BankAccount : owns (logical)
+Purchase "0..*" .. "0..1" BankAccount : paid via (2PC)
+
+@enduml
